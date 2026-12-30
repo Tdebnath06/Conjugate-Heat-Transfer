@@ -9,7 +9,14 @@ def run_nusselt_validation():
     H_s = 0.02
     Nx, Ny_f, Ny_s = 120, 24, 12
 
-    # High-conductivity thin solid + laminar coolant channel
+    k_f = 0.026
+    rho_cp_f = 1005.0
+    k_s = 16.0
+    rho_cp_s = 3.8e6
+    u_mean = 0.04
+    q_hot = 200.0
+    T_in = 300.0
+
     sim = ConjugateHeatTransfer2D(
         Nx=Nx,
         Ny_f=Ny_f,
@@ -17,27 +24,28 @@ def run_nusselt_validation():
         Lx=Lx,
         H_f=H_f,
         H_s=H_s,
-        k_f=0.05,
-        k_s=2.0,
-        rho_cp_f=1.0,
-        rho_cp_s=1.0,
-        u_mean=0.25,
-        q_hot=500.0,
-        T_in=300.0,
-        dt=0.2,
+        k_f=k_f,
+        k_s=k_s,
+        rho_cp_f=rho_cp_f,
+        rho_cp_s=rho_cp_s,
+        u_mean=u_mean,
+        q_hot=q_hot,
+        T_in=T_in,
     )
 
-    for _ in range(400):
-        sim.step()
+    sim.solve_steady_state()
+    if not np.isfinite(sim.T).all():
+        raise RuntimeError("CHT steady-state solve produced non-finite temperatures")
 
     _, _, _, imbalance_pct = sim.interface_flux_balance()
-    Nu_fd, Nu_x, T_int, T_bulk = sim.nusselt_profile(x_start_frac=0.65)
-    Nu_ref = 8.235  # Analytical fully-developed laminar parallel-plate, constant q''
+    Nu_fd, Nu_x, T_int, T_bulk = sim.nusselt_profile(x_start_frac=0.60)
+    Nu_ref = 8.235
     nu_err_pct = abs(Nu_fd - Nu_ref) / Nu_ref * 100.0
 
     print(f"Interface Heat-Flux Imbalance : {imbalance_pct:.4e}%")
     print(f"Computed Fully-Dev Nu_Dh      : {Nu_fd:.3f}")
     print(f"Analytical Benchmark Nu_Dh    : {Nu_ref:.3f} (Error: {nu_err_pct:.2f}%)")
+    print(f"Peak Wall Temperature         : {np.max(sim.T[:, -1]):.2f} K")
 
     fig, axs = plt.subplots(2, 1, figsize=(8.5, 6.5))
 

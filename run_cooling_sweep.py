@@ -4,7 +4,11 @@ from cht_solver import ConjugateHeatTransfer2D
 
 
 def run_cooling_sweep():
-    u_values = [0.20, 0.30, 0.40, 0.50]
+    u_values = [0.02, 0.04, 0.06, 0.08]
+    T_in = 300.0
+    Lx = 4.0
+    Nx = 140
+
     T_peaks = []
     dT_rises = []
 
@@ -13,26 +17,24 @@ def run_cooling_sweep():
 
     for u_m in u_values:
         sim = ConjugateHeatTransfer2D(
-            Nx=100,
-            Ny_f=20,
-            Ny_s=10,
-            Lx=4.0,
+            Nx=Nx,
+            Ny_f=28,
+            Ny_s=12,
+            Lx=Lx,
             H_f=0.05,
             H_s=0.02,
-            k_f=0.05,
-            k_s=2.0,
-            rho_cp_f=1.0,
-            rho_cp_s=1.0,
+            k_f=0.026,
+            k_s=16.0,
+            rho_cp_f=1005.0,
+            rho_cp_s=3.8e6,
             u_mean=u_m,
-            q_hot=500.0,
-            T_in=300.0,
-            dt=0.2,
+            q_hot=200.0,
+            T_in=T_in,
         )
-        for _ in range(350):
-            sim.step()
+        sim.solve_steady_state()
 
         T_peak = float(np.max(sim.T[:, -1]))
-        dT_rise = T_peak - 300.0
+        dT_rise = T_peak - T_in
         T_peaks.append(T_peak)
         dT_rises.append(dT_rise)
         print(f"{u_m:<14.2f} | {T_peak:<16.2f} | {dT_rise:.2f}")

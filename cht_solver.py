@@ -20,8 +20,8 @@ class ConjugateHeatTransfer2D:
     Numerics:
       - Cell-centered finite volume grid
       - Harmonic-mean thermal conductivity at cell faces -> strict flux continuity
-      - Implicit Crank-Nicolson for diffusion (sparse direct solve via scipy.sparse)
-      - Explicit 2nd-order upwind (or central) advection -> IMEX time-stepping
+      - Fully implicit Backward Euler for diffusion + 1st-order upwind advection (unconditionally stable, no CFL limit)
+      - Direct sparse steady-state solve via solve_steady_state() (scipy.sparse.linalg)
     """
 
     def __init__(
@@ -172,31 +172,42 @@ class ConjugateHeatTransfer2D:
         self.D = (inv_cap @ A).tocsr()
         self.b_bc = b_bc / cap
 
-        # Crank-Nicolson LHS matrix: (I - 0.5 * dt * D)
+        # Implicit 1st-order upwind advection operator (-u * dT/dx, units K/s)
+        adv_rows, adv_cols, adv_vals = [], [], []
+        b_adv = np.zeros(N, dtype=float)
+        for i in range(self.Nx):
+            for j in range(self.Ny_f):
+                p = self._idx(i, j)
+                c = self.u[i, j] / dx
+                adv_rows.append(p)
+                adv_cols.append(p)
+                adv_vals.append(-c)
+                if i > 0:
+                    adv_rows.append(p)
+                    adv_cols.append(self._idx(i - 1, j))
+                    adv_vals.append(c)
+                else:
+                    b_adv[p] += c * self.T_in
+
+        self.Adv = sp.csr_matrix((adv_vals, (adv_rows, adv_cols)), shape=(N, N))
+        self.L_op = (self.D + self.Adv).tocsr()
+        self.b_tot = self.b_bc + b_adv
+
+        # Fully implicit Backward Euler LHS matrix: (I - dt * L_op)
         I = sp.eye(N, format="csr")
-        self.LHS = (I - 0.5 * self.dt * self.D).tocsc()
-        self.RHS_diff = (I + 0.5 * self.dt * self.D).tocsr()
+        self.LHS = (I - self.dt * self.L_op).tocsc()
         self.lu = spla.splu(self.LHS)
-
-    def _advection(self, T):
-        """Explicit upwind advection -u * dT/dx in fluid cells."""
-        adv = np.zeros_like(T)
-        u_f = self.u[:, : self.Ny_f]
-        T_f = T[:, : self.Ny_f]
-
-        # Inlet flux at i=0 uses T_in
-        dT_dx = np.empty_like(T_f)
-        dT_dx[0, :] = (T_f[0, :] - self.T_in) / self.dx
-        dT_dx[1:, :] = (T_f[1:, :] - T_f[:-1, :]) / self.dx
-
-        adv[:, : self.Ny_f] = -u_f * dT_dx
-        return adv
 
     def step(self):
         T_vec = self.T.reshape(-1)
-        adv_vec = self._advection(self.T).reshape(-1)
-        rhs = self.RHS_diff @ T_vec + self.dt * (adv_vec + self.b_bc)
+        rhs = T_vec + self.dt * self.b_tot
         self.T = self.lu.solve(rhs).reshape((self.Nx, self.Ny))
+
+    def solve_steady_state(self):
+        """Directly solve the steady-state coupled CHT system (dT/dt = 0)."""
+        T_ss = spla.spsolve((-self.L_op).tocsc(), self.b_tot)
+        self.T = T_ss.reshape((self.Nx, self.Ny))
+        return self.T
 
     def interface_flux_balance(self):
         """
